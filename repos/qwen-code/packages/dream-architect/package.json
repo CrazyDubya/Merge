@@ -21,7 +21,7 @@
     "ink-spinner": "^5.0.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "electron": "^41.2.1",
+    "electron": "^45.5.0",
     "three": "^0.158.0",
     "canvas": "^2.11.2",
     "fabric": "^7.2.0",
