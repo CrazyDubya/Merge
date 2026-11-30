@@ -35,7 +35,7 @@
     "dotenv": "^17.2.1",
     "fdir": "^6.5.0",
     "fzf": "^0.5.2",
-    "glob": "^11.0.3",
+    "glob": "^15.0.0",
     "google-auth-library": "^10.3.0",
     "html-to-text": "^9.0.5",
     "https-proxy-agent": "^7.0.6",
