@@ -51,7 +51,7 @@ mypy==1.7.1
 # Security & Validation
 cryptography==50.0.1
 passlib==1.7.4
-python-jose[cryptography]==3.4.0
+python-jose[cryptography]==3.5.0
 
 # Database (for future features)
 sqlalchemy==2.0.23
