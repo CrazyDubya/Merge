@@ -133,6 +133,7 @@ def load_stakes(data_dir: Path, stakes: Stakes) -> None:
     stakes.autonomy_level = loaded.autonomy_level
     stakes.daily_tool_calls = loaded.daily_tool_calls
     stakes.daily_tool_limit = loaded.daily_tool_limit
+    stakes.daily_calls_date = loaded.daily_calls_date
 
 
 def load_world(data_dir: Path, world: WorldModel) -> None:

@@ -22,6 +22,11 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _today() -> str:
+    """Current UTC date, e.g. 2026-03-01."""
+    return datetime.now(timezone.utc).date().isoformat()
+
+
 def _new_id() -> str:
     return uuid.uuid4().hex[:16]
 
@@ -463,6 +468,7 @@ class Stakes:
     autonomy_level: AutonomyLevel = AutonomyLevel.READ_ONLY
     daily_tool_calls: int = 0
     daily_tool_limit: int = 100
+    daily_calls_date: str = field(default_factory=_today)  # UTC day being counted
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -472,6 +478,7 @@ class Stakes:
             "autonomy_level": self.autonomy_level.value,
             "daily_tool_calls": self.daily_tool_calls,
             "daily_tool_limit": self.daily_tool_limit,
+            "daily_calls_date": self.daily_calls_date,
         }
 
     @classmethod
@@ -483,6 +490,8 @@ class Stakes:
             autonomy_level=AutonomyLevel(d.get("autonomy_level", 1)),
             daily_tool_calls=d.get("daily_tool_calls", 0),
             daily_tool_limit=d.get("daily_tool_limit", 100),
+            # Older files have no date; "" never matches today, so the count restarts
+            daily_calls_date=d.get("daily_calls_date", ""),
         )
 
     def can_afford(self, cost: float) -> bool:
@@ -492,6 +501,10 @@ class Stakes:
     def deduct(self, cost: float) -> None:
         assert cost >= 0, f"cost must be non-negative, got {cost}"
         self.resource_budget -= cost
+        today = _today()
+        if self.daily_calls_date != today:
+            self.daily_calls_date = today
+            self.daily_tool_calls = 0
         self.daily_tool_calls += 1
 
     def increment_continuity_cost(self, amount: float = 1.0) -> None:
@@ -507,4 +520,6 @@ class Stakes:
         self.reputation_value = min(2.0, self.reputation_value + amount)
 
     def budget_exceeded(self) -> bool:
-        return self.daily_tool_calls >= self.daily_tool_limit
+        """Whether today's (UTC) limit is used up. An earlier day's count is ignored."""
+        calls_today = self.daily_tool_calls if self.daily_calls_date == _today() else 0
+        return calls_today >= self.daily_tool_limit

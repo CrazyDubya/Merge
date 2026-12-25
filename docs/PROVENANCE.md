@@ -82,7 +82,7 @@ MADagent: 27 blobs, full tree copied (agent loop, planner, memory, ledger,
 governance, reflection, executor, event bus + tests). Its test suite
 (`tests/`, 175 tests) passes at the absorbed commit. The source repo is archived,
 so later fixes land here: `repos/MADagent/` no longer matches that commit. It now
-has 198 tests, run by `.github/workflows/madagent.yml`.
+has 203 tests, run by `.github/workflows/madagent.yml`.
 
 claude-daemon: **framework subset only** (535 blobs, ~6.1MB of a 197MB /
 10,293-blob source). The source is a live daemon's working repo; its runtime
