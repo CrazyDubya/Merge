@@ -7,11 +7,11 @@ and selects the best allowed plan.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from mad.models import (
-    AutonomyLevel,
+    TOOL_PERMISSIONS,
     IdentityCore,
     Intent,
     Plan,
@@ -19,9 +19,7 @@ from mad.models import (
     RiskProfile,
     SelfModel,
     Stakes,
-    TOOL_PERMISSIONS,
     WorldModel,
-    _new_id,
 )
 
 # Keyword patterns that suggest which tool to use
@@ -61,7 +59,7 @@ class Planner:
         self.world = world
         self.stakes = stakes
 
-    def _available_tools(self) -> set[str]:
+    def _available_tools(self) -> frozenset[str]:
         """Return tools available based on world affordances AND autonomy level."""
         permitted = TOOL_PERMISSIONS.get(self.stakes.autonomy_level, frozenset({"noop"}))
         afforded = set(self.world.affordances) if self.world.affordances else {"noop"}

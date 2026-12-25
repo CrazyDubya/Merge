@@ -20,9 +20,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from mad.adapters import InputAdapter, OutputAdapter
 from mad.event_bus import EventBus
@@ -39,7 +40,6 @@ from mad.models import (
     IdentityCore,
     Intent,
     Plan,
-    ReasonCode,
     Result,
     ResultStatus,
     SelfModel,
@@ -184,7 +184,6 @@ class Agent:
         self._tick_count = 0
         self._safe_mode = False
         self._running = False
-        self._last_chosen: Plan | None = None
 
         self._init_stores()
         self._init_subsystems()
@@ -301,14 +300,12 @@ class Agent:
         # Stage 2: Plan and run governance
         context = self.memory.get_context_window(query=text)
         intent = self._generate_intent(text, context, trace_id)
-        governance_result = self._plan_and_govern(intent, trace_id)
-        if governance_result is not None:
-            return governance_result[0]
-        # If governance_result is None, _plan_and_govern stored chosen plan
-        # on self._last_chosen. This avoids returning a complex tuple.
+        allowed, escalated = self._plan_and_govern(intent, trace_id)
+        if not allowed:
+            return self._no_plan_response(escalated)
 
         # Stage 3: Execute, record, reflect
-        return self._execute_and_record(self._last_chosen, trace_id)
+        return self._execute_and_record(allowed[0], trace_id)
 
     def _ingest_and_check_input(
         self, text: str, trace_id: str,
@@ -317,8 +314,17 @@ class Agent:
 
         Returns an error response dict on failure, or None to continue.
         """
-        event = self.input_adapter.user_text(text, trace_id=trace_id)
-        if not self.event_bus.publish(event, priority=0.1):
+        try:
+            event = self.input_adapter.user_text(text, trace_id=trace_id)
+        except ValueError:
+            return self.output_adapter.format_error("Input is empty.", code="EMPTY_INPUT")
+
+        published = self.event_bus.publish(event, priority=0.1)
+        if not published:
+            # Queue is full: work through the backlog, then try once more
+            self.event_bus.process_all()
+            published = self.event_bus.publish(event, priority=0.1)
+        if not published:
             logger.warning("EventBus backpressure: input event dropped for trace %s", trace_id)
             return self.output_adapter.format_error(
                 "System overloaded. Please retry.",
@@ -341,36 +347,30 @@ class Agent:
 
     def _plan_and_govern(
         self, intent: Intent, trace_id: str,
-    ) -> tuple[dict[str, Any]] | None:
-        """Generate plans, score them, run governance, handle escalation.
-
-        Returns a 1-tuple of response dict if no allowed plan exists,
-        or None if a plan was approved (stored in self._last_chosen).
-        """
+    ) -> tuple[list[Plan], list[tuple[Plan, GovernanceDecision]]]:
+        """Generate, rank and evaluate plans. Returns (allowed, escalated), best first."""
         candidates = self.planner.generate_candidates(
             intent, max_candidates=self.config.max_candidates,
         )
         ranked = self.planner.score_and_rank(candidates)
+        return self._evaluate_candidates(ranked, trace_id)
 
-        allowed, escalated = self._evaluate_candidates(ranked, trace_id)
-
-        if not allowed:
-            if escalated:
-                plan, decision = escalated[0]
-                return (self.output_adapter.format_escalation(
-                    plan_summary=f"Plan {plan.plan_id}: "
-                    + "; ".join(s.description for s in plan.steps),
-                    reasons=[r.value for r in decision.reason_codes],
-                    evidence_refs=[plan.plan_id],
-                ),)
-            return (self.output_adapter.format_error(
+    def _no_plan_response(
+        self, escalated: list[tuple[Plan, GovernanceDecision]],
+    ) -> dict[str, Any]:
+        """Explain why nothing ran: awaiting human review, or denied."""
+        if not escalated:
+            return self.output_adapter.format_error(
                 "All candidate plans were denied by governance.",
                 code="ALL_PLANS_DENIED",
-            ),)
-
-        self._last_chosen = allowed[0]
-        self.ledger.append_plan(self._last_chosen)
-        return None
+            )
+        plan, decision = escalated[0]
+        return self.output_adapter.format_escalation(
+            plan_summary=f"Plan {plan.plan_id}: "
+            + "; ".join(s.description for s in plan.steps),
+            reasons=[r.value for r in decision.reason_codes],
+            evidence_refs=[plan.plan_id],
+        )
 
     def _evaluate_candidates(
         self, ranked: list[Plan], trace_id: str,
@@ -394,15 +394,20 @@ class Agent:
             ))
         return allowed, escalated
 
+    def _run_plan(self, plan: Plan) -> Result:
+        """Execute a plan, recording it, its result and its evidence in the ledger."""
+        self.ledger.append_plan(plan)
+        result, bundles = self.executor.execute_plan(plan)
+        self.ledger.append_result(result)
+        for bundle in bundles:
+            self.ledger.append_evidence(bundle)
+        return result
+
     def _execute_and_record(
         self, chosen: Plan, trace_id: str,
     ) -> dict[str, Any]:
         """Execute the chosen plan, write to ledger, reflect, persist."""
-        result, bundles = self.executor.execute_plan(chosen)
-
-        self.ledger.append_result(result)
-        for bundle in bundles:
-            self.ledger.append_evidence(bundle)
+        result = self._run_plan(chosen)
 
         if not self._check_integrity():
             self._enter_safe_mode("Integrity check failed after execution")
@@ -446,46 +451,53 @@ class Agent:
         # Persist state periodically
         self._persist_state()
 
-    def run_forever(self, tick_callback: Callable[[], None] | None = None) -> None:
-        """Continuous WHILE TRUE loop per spec.
-
-        Calls tick() at tick_interval, processes bus events, and runs
-        autonomous reflection. Stops when self._running is set to False.
+    def run_forever(
+        self,
+        tick_callback: Callable[[], None] | None = None,
+        max_ticks: int | None = None,
+    ) -> None:
+        """Call tick() every tick_interval until stop() is called.
 
         Args:
             tick_callback: Optional callback invoked each tick (for observation
                            injection, external event sources, etc.)
+            max_ticks: Stop after this many ticks. None runs until stop().
         """
         self._running = True
+        ticks = 0
         logger.info("Agent entering run_forever loop")
-        while self._running:
-            try:
-                self.tick()
-                if tick_callback:
-                    tick_callback()
-            except Exception as e:
-                logger.error(f"Tick error: {e}")
-                self.stakes.penalize_reputation(0.05)
+        while self._running and (max_ticks is None or ticks < max_ticks):
+            self._guarded_tick(tick_callback)
+            ticks += 1
             time.sleep(self.config.tick_interval)
+        self._running = False
         logger.info("Agent exiting run_forever loop")
 
     async def run_forever_async(
         self,
         tick_callback: Callable[[], None] | None = None,
+        max_ticks: int | None = None,
     ) -> None:
         """Async version of run_forever for event-loop integration."""
         self._running = True
+        ticks = 0
         logger.info("Agent entering async run_forever loop")
-        while self._running:
-            try:
-                self.tick()
-                if tick_callback:
-                    tick_callback()
-            except Exception as e:
-                logger.error(f"Async tick error: {e}")
-                self.stakes.penalize_reputation(0.05)
+        while self._running and (max_ticks is None or ticks < max_ticks):
+            self._guarded_tick(tick_callback)
+            ticks += 1
             await asyncio.sleep(self.config.tick_interval)
+        self._running = False
         logger.info("Agent exiting async run_forever loop")
+
+    def _guarded_tick(self, tick_callback: Callable[[], None] | None) -> None:
+        """Run one tick; a failure is logged and costs reputation, not the loop."""
+        try:
+            self.tick()
+            if tick_callback:
+                tick_callback()
+        except Exception as e:
+            logger.error(f"Tick error: {e}")
+            self.stakes.penalize_reputation(0.05)
 
     def stop(self) -> None:
         """Signal the run_forever loop to stop."""
@@ -540,18 +552,13 @@ class Agent:
             return {"type": "escalation_rejected", "item_id": item_id}
 
         # Approved: execute the plan
-        if item.plan is None:
+        if item.plan is None or not item.plan.steps:
             return self.output_adapter.format_error(
                 "Escalation item has no plan to execute.",
                 code="ESCALATION_NO_PLAN",
             )
 
-        self.ledger.append_plan(item.plan)
-        result, bundles = self.executor.execute_plan(item.plan)
-        self.ledger.append_result(result)
-        for bundle in bundles:
-            self.ledger.append_evidence(bundle)
-
+        result = self._run_plan(item.plan)
         self._persist_state()
 
         return {

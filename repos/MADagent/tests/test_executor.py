@@ -1,10 +1,8 @@
 """Tests for executor: evidence bundles, sandboxing, tool execution."""
 
-import pytest
 
-from mad.executor import Executor, ToolResult, noop_tool
+from mad.executor import Executor, ToolResult
 from mad.models import (
-    EvidenceBundle,
     Plan,
     PlanStep,
     ResultStatus,
@@ -21,7 +19,7 @@ class TestEvidenceBundles:
             steps=[PlanStep(action="test", tool="noop", params={}, description="test noop")],
             required_tools=["noop"],
         )
-        result, _ = executor.execute_plan(plan)
+        executor.execute_plan(plan)
         assert len(executor.evidence_log) == 1
         bundle = executor.evidence_log[0]
         assert bundle.tool_id == "noop"
@@ -32,10 +30,10 @@ class TestEvidenceBundles:
     def test_error_still_produces_evidence(self):
         executor = Executor(Stakes())
         plan = Plan(
-            steps=[PlanStep(action="test", tool="nonexistent_tool", params={}, description="bad tool")],
+            steps=[PlanStep(action="test", tool="nonexistent_tool", description="bad tool")],
             required_tools=["nonexistent_tool"],
         )
-        result, _ = executor.execute_plan(plan)
+        executor.execute_plan(plan)
         assert len(executor.evidence_log) == 1
         bundle = executor.evidence_log[0]
         assert len(bundle.errors) > 0
@@ -52,7 +50,7 @@ class TestEvidenceBundles:
             ],
             required_tools=["noop"],
         )
-        result, _ = executor.execute_plan(plan)
+        executor.execute_plan(plan)
         assert len(executor.evidence_log) == 3
         for bundle in executor.evidence_log:
             assert bundle.bundle_id != ""

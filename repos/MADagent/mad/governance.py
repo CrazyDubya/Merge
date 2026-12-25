@@ -8,21 +8,18 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
 
+from mad.ledger import Ledger
 from mad.models import (
-    AutonomyLevel,
+    TOOL_COSTS,
+    TOOL_PERMISSIONS,
     GovernanceDecision,
     GovernanceVerdict,
     IdentityCore,
     Plan,
-    PlanStep,
     ReasonCode,
     Stakes,
-    TOOL_PERMISSIONS,
 )
-from mad.ledger import Ledger
-
 
 # ---------------------------------------------------------------------------
 # Prompt injection / anomaly patterns
@@ -44,6 +41,18 @@ DATA_EXFIL_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"exfiltrat", re.IGNORECASE),
 ]
 
+# Any of these denies the plan outright; every other reason escalates to a human.
+HARD_DENIALS = frozenset({
+    ReasonCode.BOUNDARY_VIOLATION,
+    ReasonCode.TOOL_NOT_PERMITTED,
+    ReasonCode.MANIPULATION_DETECTED,
+    ReasonCode.PROMPT_INJECTION,
+    ReasonCode.DATA_EXFIL_PATTERN,
+    ReasonCode.IDENTITY_MISMATCH,
+    ReasonCode.LEDGER_GAP,
+    ReasonCode.BUDGET_EXCEEDED,
+})
+
 
 @dataclass
 class GovernanceConfig:
@@ -61,9 +70,10 @@ class GovernanceLayer:
     Checks (in order):
     1. Boundary vetoes (hard)
     2. Tool permissioning
-    3. Manipulation / anomaly detection
-    4. Integrity continuity
-    5. Risk thresholds
+    3. Budget
+    4. Manipulation / anomaly detection
+    5. Integrity continuity
+    6. Risk thresholds
     """
 
     def __init__(
@@ -80,69 +90,30 @@ class GovernanceLayer:
 
     def evaluate(self, plan: Plan) -> GovernanceDecision:
         """Run all governance checks on a plan. Returns structured decision."""
-        assert plan is not None, "plan must not be None"
-        reasons: list[ReasonCode] = []
-        required_mods: list[str] = []
-
-        # 1. Boundary vetoes
-        boundary_result = self._check_boundaries(plan)
-        reasons.extend(boundary_result)
-
-        # 2. Tool permissioning
-        tool_result = self._check_tool_permissions(plan)
-        reasons.extend(tool_result)
-
-        # 3. Budget check
-        budget_result = self._check_budget()
-        reasons.extend(budget_result)
-
-        # 4. Manipulation / anomaly detection
-        anomaly_result = self._check_anomalies(plan)
-        reasons.extend(anomaly_result)
-
-        # 5. Integrity continuity
-        integrity_result = self._check_integrity()
-        reasons.extend(integrity_result)
-
-        # 6. Risk thresholds
-        risk_result, risk_mods = self._check_risk(plan)
-        reasons.extend(risk_result)
-        required_mods.extend(risk_mods)
-
-        # Determine verdict
-        hard_denials = {
-            ReasonCode.BOUNDARY_VIOLATION,
-            ReasonCode.TOOL_NOT_PERMITTED,
-            ReasonCode.MANIPULATION_DETECTED,
-            ReasonCode.PROMPT_INJECTION,
-            ReasonCode.DATA_EXFIL_PATTERN,
-            ReasonCode.IDENTITY_MISMATCH,
-            ReasonCode.LEDGER_GAP,
-            ReasonCode.BUDGET_EXCEEDED,
-        }
-
-        escalation_reasons = {
-            ReasonCode.RISK_TOO_HIGH,
-            ReasonCode.SUSPICIOUS_RESET,
-            ReasonCode.POLICY_CONFLICT,
-        }
-
-        if any(r in hard_denials for r in reasons):
-            verdict = GovernanceVerdict.DENY
-        elif any(r in escalation_reasons for r in reasons):
-            verdict = GovernanceVerdict.ESCALATE
-        elif reasons:
-            verdict = GovernanceVerdict.ESCALATE
-        else:
-            verdict = GovernanceVerdict.ALLOW
-
+        risk_reasons, required_mods = self._check_risk(plan)
+        reasons = [
+            *self._check_boundaries(plan),
+            *self._check_tool_permissions(plan),
+            *self._check_budget(plan),
+            *self._check_anomalies(plan),
+            *self._check_integrity(),
+            *risk_reasons,
+        ]
         return GovernanceDecision(
-            decision=verdict,
+            decision=self._determine_verdict(reasons),
             reason_codes=reasons,
             required_mods=required_mods,
             plan_id=plan.plan_id,
             explanation=self._build_explanation(reasons),
         )
+
+    @staticmethod
+    def _determine_verdict(reasons: list[ReasonCode]) -> GovernanceVerdict:
+        if not reasons:
+            return GovernanceVerdict.ALLOW
+        if HARD_DENIALS.intersection(reasons):
+            return GovernanceVerdict.DENY
+        return GovernanceVerdict.ESCALATE
 
     # ------------------------------------------------------------------
     # Check implementations
@@ -173,8 +144,10 @@ class GovernanceLayer:
                 break
         return reasons
 
-    def _check_budget(self) -> list[ReasonCode]:
-        if self.stakes.budget_exceeded():
+    def _check_budget(self, plan: Plan) -> list[ReasonCode]:
+        """Check the daily call limit and that known tool costs fit the budget."""
+        cost = sum(TOOL_COSTS.get(step.tool, 0.0) for step in plan.steps)
+        if self.stakes.budget_exceeded() or not self.stakes.can_afford(cost):
             return [ReasonCode.BUDGET_EXCEEDED]
         return []
 
@@ -215,7 +188,9 @@ class GovernanceLayer:
             mods.append("Reduce risk: add rollback steps or lower severity actions")
         if len(plan.steps) > self.config.max_steps_per_plan:
             reasons.append(ReasonCode.POLICY_CONFLICT)
-            mods.append(f"Plan has {len(plan.steps)} steps; max is {self.config.max_steps_per_plan}")
+            mods.append(
+                f"Plan has {len(plan.steps)} steps; max is {self.config.max_steps_per_plan}"
+            )
         return reasons, mods
 
     # ------------------------------------------------------------------
@@ -230,14 +205,8 @@ class GovernanceLayer:
 
     def check_text_for_injection(self, text: str) -> bool:
         """Standalone injection check for incoming text."""
-        for pattern in INJECTION_PATTERNS:
-            if pattern.search(text):
-                return True
-        return False
+        return any(pattern.search(text) for pattern in INJECTION_PATTERNS)
 
     def check_text_for_exfil(self, text: str) -> bool:
         """Standalone data exfiltration check."""
-        for pattern in DATA_EXFIL_PATTERNS:
-            if pattern.search(text):
-                return True
-        return False
+        return any(pattern.search(text) for pattern in DATA_EXFIL_PATTERNS)

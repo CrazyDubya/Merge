@@ -14,7 +14,6 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -73,11 +72,21 @@ class AutonomyLevel(int, Enum):
 
 # Canonical tool permission table — single source of truth.
 # Imported by both governance and planner.
-TOOL_PERMISSIONS: dict["AutonomyLevel", frozenset[str]] = {
+TOOL_PERMISSIONS: dict[AutonomyLevel, frozenset[str]] = {
     AutonomyLevel.OBSERVE_ONLY: frozenset({"noop"}),
     AutonomyLevel.READ_ONLY: frozenset({"noop", "read_file", "list_dir"}),
     AutonomyLevel.CONTROLLED_WRITE: frozenset({"noop", "read_file", "list_dir", "write_file"}),
     AutonomyLevel.FULL: frozenset({"noop", "read_file", "list_dir", "write_file", "shell"}),
+}
+
+# Most a successful call to each built-in tool can cost. Used to refuse work the
+# budget cannot cover. Custom tools are not listed, so their cost is only known
+# (and charged) after they run.
+TOOL_COSTS: dict[str, float] = {
+    "noop": 0.0,
+    "read_file": 0.2,
+    "list_dir": 0.1,
+    "write_file": 0.5,
 }
 
 

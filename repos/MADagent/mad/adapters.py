@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from mad.models import Event, EventType, SecurityContext, _new_id, _now
+from mad.models import Event, EventType, SecurityContext, _new_id
 
 
 class InputAdapter:
@@ -20,12 +20,16 @@ class InputAdapter:
         self.session_id = session_id or _new_id()
 
     def user_text(self, text: str, trace_id: str | None = None) -> Event:
-        """Convert user text input to a typed Event."""
-        assert isinstance(text, str), f"text must be a string, got {type(text).__name__}"
-        assert text.strip(), "text must be non-empty"
+        """Convert user text input to a typed Event.
+
+        Raises ValueError if nothing is left after sanitizing.
+        """
+        clean = self._sanitize(text)
+        if not clean:
+            raise ValueError("text must be non-empty")
         return Event(
             type=EventType.USER_INPUT,
-            payload={"text": self._sanitize(text)},
+            payload={"text": clean},
             provenance=f"user:{self.operator}",
             security_context=SecurityContext(
                 operator=self.operator,
@@ -72,25 +76,25 @@ class InputAdapter:
     _MAX_REDACT_DEPTH = 10
 
     @staticmethod
-    def _redact_sensitive(
-        data: dict[str, Any], _depth: int = 0,
-    ) -> dict[str, Any]:
-        """Redact known sensitive field patterns.
+    def _redact_sensitive(data: dict[str, Any], _depth: int = 0) -> dict[str, Any]:
+        """Redact values whose key looks sensitive, at any level of nesting."""
+        return {
+            k: "[REDACTED]"
+            if any(sk in str(k).lower() for sk in InputAdapter._SENSITIVE_KEYS)
+            else InputAdapter._redact_value(v, _depth + 1)
+            for k, v in data.items()
+        }
 
-        Bounded to _MAX_REDACT_DEPTH levels of nesting to prevent
-        stack overflow on adversarial input.
-        """
-        if _depth >= InputAdapter._MAX_REDACT_DEPTH:
-            return {"_redacted": "[TOO_DEEP]"}
-        redacted = {}
-        for k, v in data.items():
-            if any(sk in k.lower() for sk in InputAdapter._SENSITIVE_KEYS):
-                redacted[k] = "[REDACTED]"
-            elif isinstance(v, dict):
-                redacted[k] = InputAdapter._redact_sensitive(v, _depth + 1)
-            else:
-                redacted[k] = v
-        return redacted
+    @staticmethod
+    def _redact_value(value: Any, depth: int) -> Any:
+        """Redact inside dicts and lists; replace anything nested too deeply."""
+        if not isinstance(value, (dict, list, tuple)):
+            return value
+        if depth >= InputAdapter._MAX_REDACT_DEPTH:
+            return "[TOO_DEEP]"
+        if isinstance(value, dict):
+            return InputAdapter._redact_sensitive(value, depth)
+        return [InputAdapter._redact_value(v, depth + 1) for v in value]
 
 
 class OutputAdapter:

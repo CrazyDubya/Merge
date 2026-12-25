@@ -1,6 +1,5 @@
 """Tests for governance layer: veto, permissioning, anomaly detection."""
 
-import pytest
 
 from mad.governance import GovernanceConfig, GovernanceLayer
 from mad.ledger import Ledger

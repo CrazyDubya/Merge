@@ -1,12 +1,11 @@
 """Tests for append-only ledger with hash chaining."""
 
-import json
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from mad.ledger import GENESIS_HASH, Ledger, TamperError
+from mad.ledger import GENESIS_HASH, Ledger, LedgerError, TamperError
 from mad.models import Event, EventType
 
 
@@ -158,7 +157,7 @@ class TestLedgerQueries:
 
     def test_get_invalid_sequence(self):
         ledger = Ledger()
-        with pytest.raises(Exception):
+        with pytest.raises(LedgerError):
             ledger.get(0)
 
     def test_recent(self):

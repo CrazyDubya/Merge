@@ -1,6 +1,5 @@
 """Tests for memory system: semantic store, working cache, vector index, retrieval."""
 
-import pytest
 
 from mad.ledger import Ledger
 from mad.memory import MemorySystem, SemanticFact, SemanticStore, VectorIndex, WorkingCache
