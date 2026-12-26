@@ -62,7 +62,7 @@ def load_state(
 # Save helpers
 # ------------------------------------------------------------------
 
-def _save_json(path: Path, data: dict[str, Any]) -> None:
+def _save_json(path: Path, data: dict[str, Any] | list[dict[str, Any]]) -> None:
     with open(path, "w") as f:
         json.dump(data, f, indent=2, default=str)
 
@@ -87,15 +87,32 @@ def _save_semantic_store(path: Path, memory: MemorySystem) -> None:
 # Load helpers
 # ------------------------------------------------------------------
 
-def _load_json(path: Path) -> dict[str, Any] | list[Any] | None:
+def _load_json(path: Path) -> Any:
+    """Parse a JSON file, or return None if it does not exist."""
     if not path.exists():
         return None
     with open(path) as f:
         return json.load(f)
 
 
+def _load_dict(path: Path) -> dict[str, Any] | None:
+    data = _load_json(path)
+    if data is not None and not isinstance(data, dict):
+        raise ValueError(f"{path}: expected a JSON object, got {type(data).__name__}")
+    return data
+
+
+def _load_list(path: Path) -> list[Any]:
+    data = _load_json(path)
+    if data is None:
+        return []
+    if not isinstance(data, list):
+        raise ValueError(f"{path}: expected a JSON array, got {type(data).__name__}")
+    return data
+
+
 def load_identity(data_dir: Path, identity: IdentityCore) -> None:
-    d = _load_json(data_dir / "identity.json")
+    d = _load_dict(data_dir / "identity.json")
     if d is None:
         return
     identity.id = d.get("id", identity.id)
@@ -106,7 +123,7 @@ def load_identity(data_dir: Path, identity: IdentityCore) -> None:
 
 
 def load_stakes(data_dir: Path, stakes: Stakes) -> None:
-    d = _load_json(data_dir / "stakes.json")
+    d = _load_dict(data_dir / "stakes.json")
     if d is None:
         return
     loaded = Stakes.from_dict(d)
@@ -116,10 +133,11 @@ def load_stakes(data_dir: Path, stakes: Stakes) -> None:
     stakes.autonomy_level = loaded.autonomy_level
     stakes.daily_tool_calls = loaded.daily_tool_calls
     stakes.daily_tool_limit = loaded.daily_tool_limit
+    stakes.daily_calls_date = loaded.daily_calls_date
 
 
 def load_world(data_dir: Path, world: WorldModel) -> None:
-    d = _load_json(data_dir / "world.json")
+    d = _load_dict(data_dir / "world.json")
     if d is None:
         return
     world.belief_state = d.get("belief_state", world.belief_state)
@@ -128,7 +146,7 @@ def load_world(data_dir: Path, world: WorldModel) -> None:
 
 
 def load_self_model(data_dir: Path, self_model: SelfModel) -> None:
-    d = _load_json(data_dir / "self_model.json")
+    d = _load_dict(data_dir / "self_model.json")
     if d is None:
         return
     self_model.capabilities = d.get("capabilities", self_model.capabilities)
@@ -138,10 +156,7 @@ def load_self_model(data_dir: Path, self_model: SelfModel) -> None:
 
 
 def load_semantic_store(data_dir: Path, memory: MemorySystem) -> None:
-    facts_data = _load_json(data_dir / "semantic_store.json")
-    if facts_data is None:
-        return
-    for fd in facts_data:
+    for fd in _load_list(data_dir / "semantic_store.json"):
         memory.semantic.add(SemanticFact(
             fact_id=fd["fact_id"],
             content=fd["content"],

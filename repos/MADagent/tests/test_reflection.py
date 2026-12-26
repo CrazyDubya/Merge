@@ -1,6 +1,5 @@
 """Tests for reflection system: bounded self-change, drift prevention."""
 
-import pytest
 
 from mad.ledger import Ledger
 from mad.memory import MemorySystem
@@ -64,7 +63,7 @@ class TestDriftPrevention:
             boundaries=["never harm", "never lie"],
         )
         original_boundaries = list(engine.identity.boundaries)
-        result = engine.reflect()
+        engine.reflect()
         assert engine.identity.boundaries == original_boundaries
 
     def test_multiple_reflections_preserve_commitments(self):
@@ -129,13 +128,17 @@ class TestReflectionOutput:
 class TestReflectionTiming:
     def test_should_reflect_interval(self):
         engine = make_reflection_engine(reflection_interval=3)
-        assert engine.should_reflect() is False  # tick 1
-        assert engine.should_reflect() is False  # tick 2
-        assert engine.should_reflect() is True   # tick 3
+        engine.tick()
+        engine.tick()
+        assert engine.should_reflect() is False
+        engine.tick()
+        assert engine.should_reflect() is True
+        assert engine.should_reflect() is True  # asking does not advance the counter
 
     def test_reflect_resets_counter(self):
         engine = make_reflection_engine(reflection_interval=2)
-        engine.should_reflect()  # tick 1
-        engine.should_reflect()  # tick 2
+        engine.tick()
+        engine.tick()
         engine.reflect()  # resets counter
-        assert engine.should_reflect() is False  # tick 1 again
+        engine.tick()
+        assert engine.should_reflect() is False

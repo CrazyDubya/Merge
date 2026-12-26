@@ -155,10 +155,7 @@ class Ledger:
 
     def has_gaps(self) -> bool:
         """Check for sequence gaps."""
-        for i, entry in enumerate(self._entries):
-            if entry.sequence != i:
-                return True
-        return False
+        return any(entry.sequence != i for i, entry in enumerate(self._entries))
 
     # ------------------------------------------------------------------
     # Replay

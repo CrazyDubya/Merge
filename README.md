@@ -72,7 +72,7 @@ Two more agent frameworks folded in as reference subtrees under `repos/`:
 
 | Source repo | Visibility | Target subdir | Source HEAD | Notes |
 |---|---|---|---|---|
-| `CrazyDubya/MADagent` | public → public | `repos/MADagent/` | `75dbdd72a33aa93257541e260408aa30ffd2207e` | Full tree, byte-identical; archived 2026-09-14 |
+| `CrazyDubya/MADagent` | public → public | `repos/MADagent/` | `75dbdd72a33aa93257541e260408aa30ffd2207e` | Full tree; byte-identical when merged, reliability fixes applied here since; archived 2026-09-14 |
 | `CrazyDubya/claude-daemon` | **private → public (Stephen-approved)** | `repos/claude-daemon/` | `5a0c416914f1a2cfac8dc90dbb492b7320225d98` | Framework subset only (see exclusions below); archived 2026-09-14 |
 
 **claude-daemon scope note:** the source repo (197MB, 10,293 blobs) is mostly

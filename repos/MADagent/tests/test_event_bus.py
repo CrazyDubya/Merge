@@ -1,6 +1,5 @@
 """Tests for event bus and scheduling."""
 
-import pytest
 
 from mad.event_bus import EventBus
 from mad.models import Event, EventType

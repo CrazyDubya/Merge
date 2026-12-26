@@ -4,12 +4,9 @@ Core invariant: replaying the ledger produces identical world/self state
 within tolerance.
 """
 
-import pytest
 
-from mad.agent import Agent, AgentConfig
+from mad.agent import Agent
 from mad.ledger import Ledger
-from mad.memory import MemorySystem
-from mad.models import Event, EventType
 
 
 class TestReplayHarness:
@@ -49,7 +46,6 @@ class TestReplayHarness:
         agent.process_input("Another fact about dogs")
 
         # Get state from memory
-        cache_size_before = agent.memory.cache.size
         index_size_before = agent.memory.vector_index.size
 
         # Rebuild from ledger
@@ -57,8 +53,8 @@ class TestReplayHarness:
 
         # Cache should be repopulated
         assert agent.memory.cache.size > 0
-        # Vector index should have entries
-        assert agent.memory.vector_index.size > 0
+        # Vector index should match what it held before
+        assert agent.memory.vector_index.size == index_size_before
 
     def test_jsonl_roundtrip_integrity(self):
         """Ledger survives serialization roundtrip."""

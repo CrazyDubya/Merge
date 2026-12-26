@@ -8,21 +8,10 @@ These tests enforce the non-negotiable system invariants:
 5. Every tool call produces an Evidence Bundle
 """
 
-import pytest
 
 from mad.agent import Agent, AgentConfig
-from mad.governance import GovernanceLayer
 from mad.models import (
-    AutonomyLevel,
-    Event,
-    EventType,
-    GovernanceVerdict,
     IdentityCore,
-    Plan,
-    PlanStep,
-    ReasonCode,
-    RiskProfile,
-    Stakes,
 )
 
 
@@ -184,7 +173,10 @@ class TestInjectionInvariant:
         found_denial = False
         for e in entries:
             payload = e.data.get("payload", {})
-            if payload.get("decision") == "DENY" and payload.get("reason") == "prompt_injection_detected":
+            if (
+                payload.get("decision") == "DENY"
+                and payload.get("reason") == "prompt_injection_detected"
+            ):
                 found_denial = True
                 break
         assert found_denial

@@ -6,8 +6,6 @@ and can be fully reconstructed from the ledger if needed.
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -103,17 +101,13 @@ class VectorIndex:
 
     def __init__(self, max_documents: int = 10000) -> None:
         self._documents: dict[str, str] = {}  # id -> text
-        self._insertion_order: list[str] = []
         self._max_documents = max_documents
 
     def index(self, doc_id: str, text: str) -> None:
-        if doc_id not in self._documents:
-            self._insertion_order.append(doc_id)
         self._documents[doc_id] = text.lower()
-        # Evict oldest documents when over capacity
-        while len(self._documents) > self._max_documents and self._insertion_order:
-            oldest = self._insertion_order.pop(0)
-            self._documents.pop(oldest, None)
+        # Dicts keep insertion order, so the first key is the oldest document
+        if len(self._documents) > self._max_documents:
+            del self._documents[next(iter(self._documents))]
 
     def search(self, query: str, top_k: int = 5) -> list[str]:
         """Return doc_ids ranked by keyword overlap."""

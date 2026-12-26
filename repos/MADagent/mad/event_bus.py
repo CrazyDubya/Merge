@@ -10,8 +10,8 @@ import heapq
 import logging
 import threading
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
 
 from mad.models import Event, EventType
 

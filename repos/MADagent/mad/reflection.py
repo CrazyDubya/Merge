@@ -10,9 +10,7 @@ Reflection produces "chapter summaries" and writes ReflectionCheckpoints to the 
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass, field
-from typing import Any
 
 from mad.ledger import Ledger
 from mad.memory import MemorySystem, SemanticFact
@@ -68,7 +66,7 @@ class ReflectionEngine:
         self._reflection_count = 0
 
     def should_reflect(self) -> bool:
-        self._ticks_since_reflection += 1
+        """Whether a reflection is due. Does not advance the counter; tick() does."""
         return self._ticks_since_reflection >= self.reflection_interval
 
     def tick(self) -> None:

@@ -8,19 +8,15 @@
 7. EventBus wiring in agent
 """
 
-import json
 import tempfile
 import threading
-import time
 from pathlib import Path
 
-import pytest
-
 from mad.agent import Agent, AgentConfig, EscalationItem, EscalationQueue
-from mad.executor import Executor, ToolResult, write_file_tool
+from mad.executor import Executor, write_file_tool
 from mad.governance import GovernanceConfig, GovernanceLayer
 from mad.ledger import Ledger
-from mad.memory import MemorySystem, SemanticFact
+from mad.memory import SemanticFact
 from mad.models import (
     AutonomyLevel,
     Event,
@@ -32,14 +28,11 @@ from mad.models import (
     Plan,
     PlanStep,
     ReasonCode,
-    RiskProfile,
     SelfModel,
     Stakes,
     WorldModel,
-    _new_id,
 )
 from mad.planner import Planner
-
 
 # =========================================================================
 # 1. WorldModel update_beliefs

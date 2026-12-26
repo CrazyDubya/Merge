@@ -6,21 +6,22 @@ tool identity, cost, errors, traces) — even on failure.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from mad.models import (
-    AutonomyLevel,
+    TOOL_COSTS,
     EvidenceBundle,
     Plan,
     PlanStep,
     Result,
     ResultStatus,
     Stakes,
-    _new_id,
-    _now,
     _hash_dict,
+    _now,
 )
 
 
@@ -50,7 +51,8 @@ class ToolResult:
 
 def noop_tool(params: dict[str, Any]) -> ToolResult:
     """No-op tool for testing. Always succeeds."""
-    return ToolResult(success=True, output={"message": "noop executed"}, cost=0.0)
+    return ToolResult(success=True, output={"message": "noop executed"},
+                      cost=TOOL_COSTS["noop"])
 
 
 def read_file_tool(params: dict[str, Any]) -> ToolResult:
@@ -65,7 +67,8 @@ def read_file_tool(params: dict[str, Any]) -> ToolResult:
         return ToolResult(success=False, error=f"Not a file: {path}", cost=0.1)
     try:
         content = path.read_text(errors="replace")
-        return ToolResult(success=True, output={"content": content, "path": str(path)}, cost=0.2)
+        return ToolResult(success=True, output={"content": content, "path": str(path)},
+                          cost=TOOL_COSTS["read_file"])
     except Exception as e:
         return ToolResult(success=False, error=str(e), cost=0.1)
 
@@ -80,7 +83,8 @@ def list_dir_tool(params: dict[str, Any]) -> ToolResult:
         return ToolResult(success=False, error=f"Not a directory: {path}", cost=0.1)
     try:
         entries = sorted(str(e.name) for e in path.iterdir())
-        return ToolResult(success=True, output={"entries": entries, "path": str(path)}, cost=0.1)
+        return ToolResult(success=True, output={"entries": entries, "path": str(path)},
+                          cost=TOOL_COSTS["list_dir"])
     except Exception as e:
         return ToolResult(success=False, error=str(e), cost=0.1)
 
@@ -98,7 +102,7 @@ def write_file_tool(params: dict[str, Any]) -> ToolResult:
         return ToolResult(
             success=True,
             output={"path": str(path), "bytes_written": len(content)},
-            cost=0.5,
+            cost=TOOL_COSTS["write_file"],
         )
     except Exception as e:
         return ToolResult(success=False, error=str(e), cost=0.1)
@@ -119,12 +123,11 @@ BUILTIN_TOOLS: dict[str, Callable[[dict[str, Any]], ToolResult]] = {
 class Executor:
     """Sandboxed tool executor that produces evidence bundles for every call."""
 
-    _MAX_EVIDENCE = 10000
-
-    def __init__(self, stakes: Stakes) -> None:
+    def __init__(self, stakes: Stakes, max_evidence: int = 10000) -> None:
         self.stakes = stakes
         self._tools: dict[str, Callable[[dict[str, Any]], ToolResult]] = dict(BUILTIN_TOOLS)
-        self._evidence: list[EvidenceBundle] = []
+        # Recent evidence only; the ledger holds the full history
+        self._evidence: deque[EvidenceBundle] = deque(maxlen=max_evidence)
 
     def register_tool(self, name: str, fn: Callable[[dict[str, Any]], ToolResult]) -> None:
         self._tools[name] = fn
@@ -133,71 +136,41 @@ class Executor:
     def evidence_log(self) -> list[EvidenceBundle]:
         return list(self._evidence)
 
-    def drain_evidence(self) -> list[EvidenceBundle]:
-        """Return and clear all accumulated evidence bundles."""
-        drained = self._evidence
-        self._evidence = []
-        return drained
-
     def execute_plan(
         self, plan: Plan, abort_on_error: bool = True,
     ) -> tuple[Result, list[EvidenceBundle]]:
-        """Execute all steps in a plan, collecting evidence bundles.
+        """Execute a plan's steps and charge their cost, even if it aborts.
 
         Returns (Result, list of EvidenceBundle produced during this execution).
         """
-        assert plan is not None, "plan must not be None"
-        assert plan.steps, "plan must have at least one step"
-        artifacts: list[dict[str, Any]] = []
-        errors: list[str] = []
-        evidence_refs: list[str] = []
-        total_cost = 0.0
-        side_effects: list[str] = []
-        execution_bundles: list[EvidenceBundle] = []
+        if not plan.steps:
+            raise ValueError("plan must have at least one step")
+        result = Result()
+        bundles: list[EvidenceBundle] = []
 
         for step in plan.steps:
-            bundle = self._execute_step(step)
+            bundle = self._execute_step(step, spent=result.costs)
             self._evidence.append(bundle)
-            execution_bundles.append(bundle)
-            evidence_refs.append(bundle.bundle_id)
-            total_cost += bundle.cost
+            bundles.append(bundle)
+            result.evidence_refs.append(bundle.bundle_id)
+            result.costs += bundle.cost
 
             if bundle.errors:
-                errors.extend(bundle.errors)
+                result.errors.extend(bundle.errors)
+                result.status = ResultStatus.PARTIAL
                 if abort_on_error:
-                    return Result(
-                        status=ResultStatus.ABORTED,
-                        artifacts=artifacts,
-                        costs=total_cost,
-                        errors=errors,
-                        evidence_refs=evidence_refs,
-                        side_effects=side_effects,
-                    ), execution_bundles
+                    result.status = ResultStatus.ABORTED
+                    break
             else:
-                artifacts.append(bundle.outputs)
-                if step.tool not in ("noop",):
-                    side_effects.append(f"tool:{step.tool}")
+                result.artifacts.append(bundle.outputs)
+                if step.tool != "noop":
+                    result.side_effects.append(f"tool:{step.tool}")
 
-        # Deduct from budget
-        self.stakes.deduct(total_cost)
+        self.stakes.deduct(result.costs)
+        return result, bundles
 
-        # Trim evidence log to prevent unbounded growth
-        if len(self._evidence) > self._MAX_EVIDENCE:
-            self._evidence = self._evidence[-self._MAX_EVIDENCE:]
-
-        status = ResultStatus.SUCCESS if not errors else ResultStatus.PARTIAL
-        return Result(
-            status=status,
-            artifacts=artifacts,
-            costs=total_cost,
-            errors=errors,
-            evidence_refs=evidence_refs,
-            side_effects=side_effects,
-        ), execution_bundles
-
-    def _execute_step(self, step: PlanStep) -> EvidenceBundle:
-        """Execute a single step and produce an evidence bundle."""
-        assert step.tool, "step must have a tool name"
+    def _execute_step(self, step: PlanStep, spent: float) -> EvidenceBundle:
+        """Execute a single step. Always returns evidence, whatever the tool does."""
         start_ts = _now()
         bundle = EvidenceBundle(
             tool_id=step.tool,
@@ -206,34 +179,40 @@ class Executor:
             sandbox=True,
         )
 
-        if step.tool not in self._tools:
-            bundle.errors.append(f"Tool not registered: {step.tool}")
-            bundle.timestamps = {"start": start_ts, "end": _now()}
-            bundle.hashes = {"input": _hash_dict(bundle.inputs)}
-            return bundle
+        refusal = self._refusal_reason(step, spent)
+        if refusal:
+            bundle.errors.append(refusal)
+        else:
+            self._run_tool(step, bundle)
 
-        try:
-            tool_fn = self._tools[step.tool]
-            result = tool_fn(step.params)
-            assert isinstance(result, ToolResult), (
-                f"Tool {step.tool} must return ToolResult, got {type(result).__name__}"
-            )
-            bundle.outputs = result.output if result.output else {}
-            bundle.cost = result.cost
-            if not result.success:
-                bundle.errors.append(result.error)
-        except AssertionError:
-            raise
-        except Exception as e:
-            bundle.errors.append(f"Tool execution error: {e}")
-            bundle.cost = 0.1
-
-        end_ts = _now()
-        bundle.timestamps = {"start": start_ts, "end": end_ts}
+        bundle.timestamps = {"start": start_ts, "end": _now()}
         bundle.hashes = {
             "input": _hash_dict(bundle.inputs),
             "output": _hash_dict(bundle.outputs),
         }
-        assert bundle.timestamps, "bundle must have timestamps after execution"
-        assert bundle.hashes, "bundle must have hashes after execution"
         return bundle
+
+    def _refusal_reason(self, step: PlanStep, spent: float) -> str:
+        """Why a step must not run, or an empty string if it may."""
+        if step.tool not in self._tools:
+            return f"Tool not registered: {step.tool}"
+        if not self.stakes.can_afford(spent + TOOL_COSTS.get(step.tool, 0.0)):
+            return f"Budget exceeded: cannot afford {step.tool}"
+        return ""
+
+    def _run_tool(self, step: PlanStep, bundle: EvidenceBundle) -> None:
+        """Call the tool and record its outcome, including any failure, in bundle."""
+        try:
+            result = self._tools[step.tool](step.params)
+            if not isinstance(result, ToolResult):
+                raise TypeError(f"expected ToolResult, got {type(result).__name__}")
+            if result.cost < 0:
+                raise ValueError(f"negative cost {result.cost}")
+        except Exception as e:
+            bundle.errors.append(f"Tool execution error: {e}")
+            bundle.cost = 0.1
+            return
+        bundle.outputs = result.output if result.output else {}
+        bundle.cost = result.cost
+        if not result.success:
+            bundle.errors.append(result.error or "Tool reported failure")
