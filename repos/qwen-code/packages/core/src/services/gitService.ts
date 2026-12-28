@@ -31,7 +31,7 @@ export class GitService {
         'Checkpointing is enabled, but Git is not installed. Please install Git or disable checkpointing to continue.',
       );
     }
-    this.setupShadowGitRepository();
+    await this.setupShadowGitRepository();
   }
 
   verifyGitAvailability(): Promise<boolean> {
@@ -90,7 +90,10 @@ export class GitService {
 
   private get shadowGitRepository(): SimpleGit {
     const repoDir = this.getHistoryDir();
-    return simpleGit(this.projectRoot).env({
+    return simpleGit(this.projectRoot, {
+      // simple-git blocks these variables unless they are explicitly allowed.
+      allowEnvironment: ['GIT_DIR', 'GIT_WORK_TREE'],
+    }).env({
       GIT_DIR: path.join(repoDir, '.git'),
       GIT_WORK_TREE: this.projectRoot,
       // Prevent git from using the user's global git config.
