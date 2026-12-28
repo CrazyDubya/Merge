@@ -17,6 +17,7 @@ from fastapi.security.api_key import APIKeyHeader
 from pydantic import BaseModel
 
 from swarms import DB_NAME, Swarm
+from utils import initialize_database
 
 # Load environment variables
 dotenv_path = find_dotenv(usecwd=True) or find_dotenv()
@@ -148,6 +149,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info(
             f"Lifespan: Attempting to connect to database: {db_file_path}"
         )
+        # Creates the tables that Swarm does not create itself
+        initialize_database()
         # Use check_same_thread=False for SQLite with FastAPI/multi-threaded access  # noqa: E501
         main_db_connection = sqlite3.connect(DB_NAME, check_same_thread=False)
         logger.info(
