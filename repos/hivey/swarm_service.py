@@ -17,7 +17,7 @@ from fastapi.security.api_key import APIKeyHeader
 from pydantic import BaseModel
 
 from swarms import DB_NAME, Swarm
-from utils import initialize_database
+from utils import ThreadLocalDatabase, initialize_database
 
 # Load environment variables
 dotenv_path = find_dotenv(usecwd=True) or find_dotenv()
@@ -151,8 +151,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         )
         # Creates the tables that Swarm does not create itself
         initialize_database()
-        # Use check_same_thread=False for SQLite with FastAPI/multi-threaded access  # noqa: E501
-        main_db_connection = sqlite3.connect(DB_NAME, check_same_thread=False)
+        main_db_connection = ThreadLocalDatabase(DB_NAME)
         logger.info(
             f"Lifespan: Database connection successful to {db_file_path}"
         )
@@ -182,7 +181,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Shutdown sequence
     logger.info("Lifespan: Initiating shutdown sequence...")
     shutdown_event.set()  # Signal supervisor thread to stop
-    # supervisor_thread.join() # Optionally wait for thread to finish cleanly, might delay shutdown  # noqa: E501
+    # Bounded, because the supervisor may be waiting for an LLM answer
+    supervisor_thread.join(timeout=5)
     logger.info("Lifespan: Shutdown event set for supervisor thread.")
 
     if main_db_connection:

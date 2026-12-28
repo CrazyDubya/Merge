@@ -90,7 +90,6 @@ class KnowledgeBase:
                 "Failed to establish DB connection in KnowledgeBase"
             )
 
-        self.cursor = self.conn.cursor()
         # Table creation logic moved to utils.initialize_database()
         # try:
         #     self.cursor.execute(
@@ -164,7 +163,7 @@ class KnowledgeBase:
         metadata_json_str = json.dumps(metadata) if metadata else None
 
         try:
-            self.cursor.execute(
+            self.conn.execute(
                 """
                 INSERT INTO memories
                 (agent_name, memory_type, content_text, content_embedding,
@@ -199,7 +198,7 @@ class KnowledgeBase:
         embedding_json = json.dumps(content_embedding)
 
         try:
-            self.cursor.execute(
+            self.conn.execute(
                 """
                 INSERT INTO experiences
                 (task, agent_name, content, confidence_score,
@@ -242,8 +241,9 @@ class KnowledgeBase:
             params.append(agent_name_filter)
 
         try:
-            self.cursor.execute(query, tuple(params))
-            all_experiences = self.cursor.fetchall()
+            all_experiences = self.conn.execute(
+                query, tuple(params)
+            ).fetchall()
         except sqlite3.Error as e:
             logger.error(
                 f"SQLite error during query_experiences_by_similarity fetch: {e}"  # noqa: E501
@@ -925,7 +925,7 @@ class Swarm:
         else:
             self.agents[name] = agent
 
-        self.knowledge_base.cursor.execute(
+        self.knowledge_base.conn.execute(
             """
             INSERT OR REPLACE INTO agents
             (name, instructions, agent_type, llm_model_identifier,
@@ -1013,11 +1013,10 @@ class Swarm:
             # --- Update Agent Stats in DB ---
             try:
                 # Fetch current stats
-                self.knowledge_base.cursor.execute(
+                result = self.knowledge_base.conn.execute(
                     "SELECT task_count, success_rate FROM agents WHERE name = ?",  # noqa: E501
                     (agent_name,),
-                )
-                result = self.knowledge_base.cursor.fetchone()
+                ).fetchone()
                 if result:
                     current_task_count, current_success_rate = result
                     current_task_count = current_task_count or 0  # Handle None
@@ -1043,7 +1042,7 @@ class Swarm:
                 ) / new_task_count
 
                 # Update DB
-                self.knowledge_base.cursor.execute(
+                self.knowledge_base.conn.execute(
                     "UPDATE agents SET task_count = ?, success_rate = ?, last_active = ? WHERE name = ?",  # noqa: E501
                     (
                         new_task_count,

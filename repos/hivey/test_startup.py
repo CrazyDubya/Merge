@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 os.environ["SWARM_API_KEY"] = "test-key"
@@ -89,7 +90,7 @@ class StartupTest(unittest.TestCase):
         )
         self.assertLess(reply.status_code, 300, reply.text)
         url = f"/tasks/{reply.json()['task_id']}"
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             reply = client.get(url, headers=HEADERS)
             self.assertEqual(reply.status_code, 200, reply.text)
@@ -148,6 +149,17 @@ class StartupTest(unittest.TestCase):
                 task = self.finish_task(client, "Build a world")
                 self.assertEqual(task["status"], "failed", task)
                 self.assertIn("No answer received", task["error_message"])
+
+    def test_parallel_tasks_all_complete(self):
+        with TestClient(swarm_service.app) as client:
+            with ThreadPoolExecutor(8) as pool:
+                tasks = list(
+                    pool.map(
+                        lambda _: self.finish_task(client, "Build a world"),
+                        range(8),
+                    )
+                )
+        self.assertEqual({task["status"] for task in tasks}, {"completed"})
 
     def test_agent_run_saves_experience_and_stats(self):
         with TestClient(swarm_service.app):
