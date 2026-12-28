@@ -1,6 +1,7 @@
 import logging
 import os
 import sqlite3
+import threading
 
 import numpy as np
 from openai import OpenAI, OpenAIError
@@ -115,6 +116,56 @@ def initialize_database():
         if conn:
             conn.close()
             logger.info(f"Database connection to {db_path} closed.")
+
+
+class _OwnedConnection:
+    """Closes its connection when the thread that owns it ends."""
+
+    def __init__(self, path):
+        # Garbage collection may run in another thread, hence the flag.
+        self.connection = sqlite3.connect(
+            path, timeout=30, check_same_thread=False
+        )
+
+    def __del__(self):
+        if hasattr(self, "connection"):
+            self.connection.close()
+
+
+class ThreadLocalDatabase:
+    """
+    Gives every thread its own SQLite connection to the same file.
+
+    Threads that share one connection also share its transaction, which loses
+    updates and can crash the interpreter.
+    """
+
+    def __init__(self, path):
+        self._path = os.path.abspath(path)
+        self._local = threading.local()
+        self._closed = False
+
+    def _connection(self):
+        if self._closed:
+            raise sqlite3.ProgrammingError("The database is closed.")
+        if not hasattr(self._local, "owned"):
+            self._local.owned = _OwnedConnection(self._path)
+        return self._local.owned.connection
+
+    def cursor(self):
+        return self._connection().cursor()
+
+    def execute(self, sql, parameters=()):
+        return self._connection().execute(sql, parameters)
+
+    def commit(self):
+        self._connection().commit()
+
+    def close(self):
+        """Refuses further use. Other threads' connections close with them."""
+        self._closed = True
+        if hasattr(self._local, "owned"):
+            del self._local.owned
 
 
 # Initialize OpenAI client lazily
