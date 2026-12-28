@@ -33,15 +33,38 @@ def tearDownModule():
     _IMPORT_DIR.cleanup()
 
 
+STEPS = {
+    "Draw a map": "Hills and rivers. " * 20,
+    "Describe a feast": "Bread and song. " * 20,
+    "Write a legend": "A dragon slept. " * 20,
+}
+
+
 def fake_llm(model_name, messages, **kwargs):
-    if "decompose" in messages[-1]["content"]:
-        step = {"agent": "GeographyAgent", "subtask": "Draw a map"}
-        content = json.dumps({"subtasks": [step]})
+    prompt = messages[-1]["content"]
+    if "TO DECOMPOSE" in prompt:
+        steps = [{"agent": "GeographyAgent", "subtask": s} for s in STEPS]
+        if "One step" in prompt:
+            steps = steps[:1]
+        content = json.dumps({"subtasks": steps})
+    elif "Combine the following" in prompt:
+        content = f"Combined: {prompt}"
     else:
-        content = f"Done: {messages[-1]['content']}"
+        content = STEPS[prompt]
     message = {"content": content}
     # xAI replies use "choices", Ollama replies use "message"
     return {"choices": [{"message": message}], "message": message}
+
+
+def failing_when(text):
+    """Returns a fake LLM that gives no answer to prompts containing text."""
+
+    def llm(model_name, messages, **kwargs):
+        if text in messages[-1]["content"]:
+            return None
+        return fake_llm(model_name, messages)
+
+    return llm
 
 
 class StartupTest(unittest.TestCase):
@@ -100,11 +123,31 @@ class StartupTest(unittest.TestCase):
                 ).fetchall()
             self.assertIn(("CustomAgent",), names)
 
-    def test_task_runs_to_completion(self):
+    def test_single_step_answer_is_not_cut(self):
+        with TestClient(swarm_service.app) as client:
+            task = self.finish_task(client, "One step")
+        self.assertEqual(task["status"], "completed", task)
+        self.assertIn(STEPS["Draw a map"].strip(), json.dumps(task["result"]))
+
+    def test_every_step_reaches_the_combined_answer(self):
         with TestClient(swarm_service.app) as client:
             task = self.finish_task(client, "Build a world")
         self.assertEqual(task["status"], "completed", task)
-        self.assertIn("Done: ", json.dumps(task["result"]))
+        for answer in STEPS.values():
+            self.assertIn(answer.strip(), json.dumps(task["result"]))
+
+    def test_failed_llm_calls_fail_the_task(self):
+        for stage in ("TO DECOMPOSE", "Describe a feast", "Combine the"):
+            llm = failing_when(stage)
+            with (
+                self.subTest(stage),
+                patch.object(swarms, "call_xai_chat", llm),
+                patch.object(swarms, "call_ollama_chat", llm),
+                TestClient(swarm_service.app) as client,
+            ):
+                task = self.finish_task(client, "Build a world")
+                self.assertEqual(task["status"], "failed", task)
+                self.assertIn("No answer received", task["error_message"])
 
     def test_agent_run_saves_experience_and_stats(self):
         with TestClient(swarm_service.app):
