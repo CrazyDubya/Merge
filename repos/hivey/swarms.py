@@ -42,6 +42,10 @@ DB_NAME = "swarmmind.db"
 DEFAULT_LLM_MODEL = "xai/grok-3-latest"
 
 
+class LLMError(Exception):
+    """An LLM call failed or returned no usable answer."""
+
+
 @dataclass
 class Message:
     role: str
@@ -508,46 +512,31 @@ class Agent:
                 # else response_content remains None, addressing old L468 error.  # noqa: E501
 
             # Common post-processing logic based on extracted_text_content
-            if isinstance(extracted_text_content, str):
-                self.remember(
-                    {"role": "assistant", "content": extracted_text_content}
+            if (
+                not isinstance(extracted_text_content, str)
+                or not extracted_text_content.strip()
+            ):
+                raise LLMError(
+                    f"No answer received from {self.llm_model_identifier}"
                 )
-                logger.info(
-                    f"Agent {self.name} received response: {extracted_text_content[:100]}..."  # noqa: E501
-                )
-                if isinstance(extracted_text_content, str):
-                    trimmed_content = (
-                        extracted_text_content[:100]
-                        if len(extracted_text_content) > 100
-                        else extracted_text_content
-                    )
-                else:
-                    trimmed_content = ""
-                extracted_text_content = trimmed_content
-                if isinstance(extracted_text_content, str):
-                    extracted_text_content = extracted_text_content.strip()
-                # Ensure response_content is a string before returning
-                return (
-                    str(extracted_text_content)
-                    if extracted_text_content is not None
-                    else ""
-                )
-            else:
-                logger.error(
-                    f"Agent {self.name} received no content or non-string content from LLM ({self.llm_model_identifier})."  # noqa: E501
-                )
-                return "Error: No or invalid content received from LLM."
 
-        except openai.APIError as e:
-            logger.error(
-                f"OpenAI API Error for agent {self.name} ({self.llm_model_identifier}): {str(e)}"  # noqa: E501
+            self.remember(
+                {"role": "assistant", "content": extracted_text_content}
             )
-            return "Error: OpenAI API Error - " + str(e)
+            logger.info(
+                f"Agent {self.name} received response: {extracted_text_content[:100]}..."  # noqa: E501
+            )
+            return extracted_text_content.strip()
+
         except Exception as e:
             logger.error(
-                f"General error in _get_llm_response for agent {self.name} ({self.llm_model_identifier}): {str(e)}"  # noqa: E501
+                f"LLM call failed for agent {self.name} ({self.llm_model_identifier}): {e}"  # noqa: E501
             )
-            return "Error: An unexpected error occurred - " + str(e)
+            if isinstance(e, LLMError):
+                raise
+            raise LLMError(
+                f"Call to {self.llm_model_identifier} failed: {e}"
+            ) from e
 
     def run(
         self,
@@ -1341,15 +1330,13 @@ class Swarm:
             "Rationale: [why this agent would be valuable]"
         )
 
-        response_text = inspirator._get_llm_response(prompt)
-
-        if response_text.startswith("Error:"):
-            logger.error(
-                f"InspiratorAgent failed to generate proposal: {response_text}"
-            )
+        try:
+            response_text = inspirator._get_llm_response(prompt)
+        except LLMError as e:
+            logger.error(f"InspiratorAgent failed to generate proposal: {e}")
             return {
                 "status": "error",
-                "message": f"InspiratorAgent error: {response_text}",
+                "message": f"InspiratorAgent error: {e}",
             }
 
         proposal = response_text
@@ -1444,7 +1431,7 @@ class Swarm:
                 f"[{subtask_id}] Agent '{agent_name}' not found for subtask execution."  # noqa: E501
             )
             error_message = f"Agent '{agent_name}' not found."
-            self.cursor.execute(
+            self.db_connection.execute(
                 "UPDATE tasks SET status = ?, error_message = ?, updated_at = ? WHERE task_id = ?",  # noqa: E501
                 (
                     "failed",
@@ -1482,7 +1469,7 @@ class Swarm:
                 logger.error(
                     f"[{subtask_id}] Agent '{agent_name}' reported an error: {error_from_agent}"  # noqa: E501
                 )
-                self.cursor.execute(
+                self.db_connection.execute(
                     "UPDATE tasks SET status = ?, result = ?, error_message = ?, updated_at = ? WHERE task_id = ?",  # noqa: E501
                     (
                         "failed",
@@ -1498,7 +1485,7 @@ class Swarm:
                     "output": result_data,
                 }
             else:
-                self.cursor.execute(
+                self.db_connection.execute(
                     "UPDATE tasks SET status = ?, result = ?, updated_at = ? WHERE task_id = ?",  # noqa: E501
                     (
                         "completed",
@@ -1524,7 +1511,7 @@ class Swarm:
             error_message = (
                 f"Execution error by agent '{agent_name}': {str(e)}"
             )
-            self.cursor.execute(
+            self.db_connection.execute(
                 "UPDATE tasks SET status = ?, error_message = ?, updated_at = ? WHERE task_id = ?",  # noqa: E501
                 (
                     "failed",
@@ -1722,21 +1709,27 @@ class Swarm:
 
         return results
 
-    def _combine_results(
-        self, results: List[Dict[str, Any]], task: str
-    ) -> Dict[str, Any]:
+    def _combine_results(self, results: List[Any], task: str) -> Any:
+        """
+        Merges the results into one answer. A single result is returned as is.
+
+        Results are run_agent() dictionaries or the plain answers of subtasks.
+        Raises LLMError if the LLM cannot combine them.
+        """
         if len(results) == 1:
             return results[0]
 
         inputs = []
-        for result in results:
-            agent_name = result.get("agent_name", "Unknown")
-            output = result.get("output", "")
-            if isinstance(output, str):
-                trimmed_output = output[:100] if len(output) > 100 else output
+        for number, result in enumerate(results, start=1):
+            if isinstance(result, dict) and "agent_name" in result:
+                label = f"Agent: {result['agent_name']}"
+                output = result.get("output", result.get("error", ""))
             else:
-                trimmed_output = ""
-            inputs.append(f"Agent: {agent_name}\nOutput: {trimmed_output}\n")
+                label = f"Result {number}"
+                output = result
+            if not isinstance(output, str):
+                output = json.dumps(output)
+            inputs.append(f"{label}\nOutput: {output}\n")
 
         combined_input = "\n".join(inputs)
 
@@ -1756,33 +1749,14 @@ class Swarm:
 
         prompt = (
             f"Task: {task}\n\n"
-            "Combine the following outputs:\n{combined_input}\n\nUnified Response:"  # noqa: E501
+            f"Combine the following outputs:\n{combined_input}\n\n"
+            "Unified Response:"
         )
 
-        try:
-            # Construct the full prompt including system instructions if available  # noqa: E501
-            # Note: _get_llm_response in Agent class might need adjustment
-            # if it doesn't inherently use agent.instructions as system prompt.
-            # For now, assume _get_llm_response handles the full interaction.
-            # A potential refinement could be passing system message explicitly if needed.  # noqa: E501
-
-            combined_output = supervisor._get_llm_response(prompt)
-
-            # Handle potential non-string responses from _get_llm_response if necessary  # noqa: E501
-            if not isinstance(combined_output, str):
-                logger.warning(
-                    f"Unexpected response type from supervisor._get_llm_response: {type(combined_output)}. Converting to string."  # noqa: E501
-                )
-                combined_output = str(combined_output)
-
-            return {
-                "combined_output": combined_output,
-                "method": f"combined_by_{supervisor.name}",
-            }
-
-        except Exception as e:
-            logger.error(f"Error combining results: {e}")
-            return {"error": str(e), "method": "error_in_combination"}
+        return {
+            "combined_output": supervisor._get_llm_response(prompt),
+            "method": f"combined_by_{supervisor.name}",
+        }
 
     def _register_subtask(
         self,
@@ -1796,7 +1770,7 @@ class Swarm:
             logger.info(
                 f"Registering subtask {subtask_id} for parent {parent_task_id}. Assigned to: {assigned_agent_name}"  # noqa: E501
             )
-            self.cursor.execute(
+            self.db_connection.execute(
                 "INSERT INTO tasks "
                 "(task_id, description, status, created_at, updated_at, "
                 "parent_task_id, is_subtask, assigned_agent_name) "
@@ -1848,7 +1822,7 @@ class Swarm:
             logger.error(
                 f"[{parent_task_id}] OrganizerAgent not found. Parent task {parent_task_id} will be marked as failed."  # noqa: E501
             )
-            self.cursor.execute(
+            self.db_connection.execute(
                 "UPDATE tasks SET status = ?, error_message = ?, updated_at = ? WHERE task_id = ?",  # noqa: E501
                 (
                     "failed",
@@ -2143,7 +2117,7 @@ class Swarm:
                 raise ValueError("No subtasks registered from the plan")
 
             # IMPORTANT: Update parent task status to 'awaiting_subtasks' instead of 'running'  # noqa: E501
-            self.cursor.execute(
+            self.db_connection.execute(
                 "UPDATE tasks SET status = ?, updated_at = ? WHERE task_id = ?",  # noqa: E501
                 (
                     "awaiting_subtasks",
@@ -2170,7 +2144,7 @@ class Swarm:
             )
             # Update parent task to failed if decomposition fails critically
             try:
-                self.cursor.execute(
+                self.db_connection.execute(
                     "UPDATE tasks SET status = ?, error_message = ?, updated_at = ? WHERE task_id = ?",  # noqa: E501
                     (
                         "failed",
@@ -2187,5 +2161,5 @@ class Swarm:
 
             return {
                 "status": "error",
-                "message": f"Failed to organize task: {str(e)}",
+                "error": f"Failed to organize task: {str(e)}",
             }
