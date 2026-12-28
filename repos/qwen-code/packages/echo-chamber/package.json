@@ -27,7 +27,7 @@
     "tone": "^14.7.77",
     "midi-writer-js": "^2.1.4",
     "figlet": "^1.6.0",
-    "glob": "^13.0.7"
+    "glob": "^15.0.17"
   },
   "devDependencies": {
     "@types/node": "^20.11.24",

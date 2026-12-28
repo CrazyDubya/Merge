@@ -34,9 +34,9 @@
     "@modelcontextprotocol/sdk": "^1.17.4",
     "@types/update-notifier": "^6.0.8",
     "command-exists": "^1.2.9",
-    "diff": "^8.0.2",
+    "diff": "^10.0.1",
     "dotenv": "^17.2.1",
-    "glob": "^13.0.7",
+    "glob": "^15.0.17",
     "highlight.js": "^11.11.1",
     "ink": "^6.2.3",
     "ink-big-text": "^2.0.0",
@@ -76,7 +76,7 @@
     "pretty-format": "^30.0.5",
     "react-dom": "^19.1.1",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.6",
+    "vitest": "^5.1.2",
     "@qwen-code/qwen-code-test-utils": "file:../test-utils"
   },
   "engines": {
