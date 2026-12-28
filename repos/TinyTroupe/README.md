@@ -240,7 +240,7 @@ or `TinyTroupeDashboard` directly.
 ## Pre-requisites
 
 To run the library, you need:
-  - Python 3.10 or higher. We'll assume you are using [Anaconda](https://docs.anaconda.com/anaconda/install/), but you can use other Python distributions.
+  - Python 3.11 or higher. We'll assume you are using [Anaconda](https://docs.anaconda.com/anaconda/install/), but you can use other Python distributions.
   - [Git](https://git-scm.com/downloads) for cloning the repository and for installing the library via `pip`.
   - Access to Azure OpenAI Service or Open AI GPT-4 APIs. You can get access to the Azure OpenAI Service [here](https://azure.microsoft.com/en-us/products/ai-services/openai-service), and to the OpenAI API [here](https://platform.openai.com/). 
       * For Azure OpenAI Service, you will need to set the `AZURE_OPENAI_KEY` and `AZURE_OPENAI_ENDPOINT` environment variables to your API key and endpoint, respectively.
@@ -265,7 +265,7 @@ See [Ollama Support](./docs/guides/ollama.md) for details on how to use Ollama w
 1. If Conda is not installed, you can get it from [here](https://docs.anaconda.com/anaconda/install/). You can also use other Python distributions, but we'll assume Conda here for simplicity.
 2. Create a new Python environment: 
       ```bash
-      conda create -n tinytroupe python=3.10
+      conda create -n tinytroupe python=3.11
       ```
 3. Activate the environment: 
       ```bash
