@@ -36,7 +36,7 @@
     "command-exists": "^1.2.9",
     "diff": "^8.0.2",
     "dotenv": "^17.2.1",
-    "glob": "^13.0.7",
+    "glob": "^14.0.6",
     "highlight.js": "^11.11.1",
     "ink": "^6.2.3",
     "ink-big-text": "^2.0.0",
