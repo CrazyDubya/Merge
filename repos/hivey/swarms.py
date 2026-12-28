@@ -162,7 +162,9 @@ class KnowledgeBase:
         try:
             self.cursor.execute(
                 """
-                INSERT INTO memories (agent_name, memory_type, content_text, content_embedding, metadata_json, timestamp)  # noqa: E501
+                INSERT INTO memories
+                (agent_name, memory_type, content_text, content_embedding,
+                 metadata_json, timestamp)
                 VALUES (?, ?, ?, ?, ?, ?)
             """,
                 (
@@ -195,7 +197,9 @@ class KnowledgeBase:
         try:
             self.cursor.execute(
                 """
-                INSERT INTO experiences (task, agent_name, content, confidence_score, feedback, timestamp, embedding)  # noqa: E501
+                INSERT INTO experiences
+                (task, agent_name, content, confidence_score,
+                 feedback, timestamp, embedding)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
                 (
@@ -729,10 +733,32 @@ class Swarm:
                 instructions TEXT,
                 agent_type TEXT,
                 llm_model_identifier TEXT,
-                functions_json TEXT
+                functions_json TEXT,
+                creation_time TEXT,
+                task_count INTEGER DEFAULT 0,
+                success_rate REAL DEFAULT 0.0,
+                last_active TEXT
             )
         """
         )
+
+        # Schema migration for 'agents' tables created before these columns
+        self.cursor.execute("PRAGMA table_info(agents)")
+        agent_columns = [info[1] for info in self.cursor.fetchall()]
+        for column, definition in (
+            ("creation_time", "TEXT"),
+            ("task_count", "INTEGER DEFAULT 0"),
+            ("success_rate", "REAL DEFAULT 0.0"),
+            ("last_active", "TEXT"),
+        ):
+            if column not in agent_columns:
+                logger.info(
+                    f"Migrating 'agents' table: Adding column '{column}'"
+                )
+                self.cursor.execute(
+                    f"ALTER TABLE agents ADD COLUMN {column} {definition}"
+                )
+
         # Ensure 'tasks' table exists with new fields
         self.cursor.execute(
             """
@@ -913,13 +939,15 @@ class Swarm:
         self.knowledge_base.cursor.execute(
             """
             INSERT OR REPLACE INTO agents
-            (name, instructions, tier, creation_time, task_count, success_rate, last_active)  # noqa: E501
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            (name, instructions, agent_type, llm_model_identifier,
+             creation_time, task_count, success_rate, last_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
             (
                 name,
                 instructions,
                 agent_type,
+                llm_model_identifier,
                 agent.creation_time,
                 0,
                 0.0,
