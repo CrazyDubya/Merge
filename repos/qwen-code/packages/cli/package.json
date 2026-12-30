@@ -76,7 +76,7 @@
     "pretty-format": "^30.0.5",
     "react-dom": "^19.1.1",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.6",
+    "vitest": "^5.1.2",
     "@qwen-code/qwen-code-test-utils": "file:../test-utils"
   },
   "engines": {
